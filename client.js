@@ -18,6 +18,30 @@ window.__ModuleLoader__.load({
     const PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
     const ROUTE_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
+    /** Whether the operating system's preferred languages name Chinese. */
+    function systemPrefersChinese() {
+      const tags = []
+      try {
+        if (typeof navigator === 'object' && navigator !== null) {
+          if (Array.isArray(navigator.languages)) for (const tag of navigator.languages) tags.push(tag)
+          if (typeof navigator.language === 'string') tags.push(navigator.language)
+        }
+      } catch {
+        // A host without navigator keeps English.
+      }
+      return tags.some(tag => typeof tag === 'string' && /^zh\b/i.test(tag))
+    }
+
+    /** Copy lookup: Chinese only when the system asks for it, English otherwise. */
+    function systemTranslator() {
+      const dict = systemPrefersChinese() ? DICTS.zh : DICTS.en
+      return key => {
+        if (typeof dict[key] === 'string') return dict[key]
+        if (typeof DICTS.en[key] === 'string') return DICTS.en[key]
+        return key
+      }
+    }
+
     const DICTS = {
       en: {
         nav: 'Model manager',
@@ -3011,7 +3035,9 @@ window.__ModuleLoader__.load({
           return () => { style.remove() }
         }, 'model-manager: wider settings panel')
         ctx.effect(() => ctx.locale.register(NS, { en: DICTS.en, zh: DICTS.zh }), 'model-manager: copy dictionaries')
-        const t = ctx.locale.bind(NS)
+        // English is the base language; Chinese is shown only when the system
+        // asks for it, whatever the stored interface preference is.
+        const t = systemTranslator()
         const vault = createKeyVault()
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Model manager",
-    "description": "Adds Settings → Model manager with a wider settings panel: providers on the left and API key, endpoint, protocol, and model editing on the right. Changes auto-save; model settings and sync results open in right-to-left drawers with manual add, per-model add from the endpoint, and remove-all. Inspect context, input types, and reasoning levels, and declare per-model levels for reasoning models. Changes are saved through the settings service, with no need to edit cordis.patch.yml by hand. Deleting a provider removes only the user-layer configuration; the installed catalog is untouched."
+    "description": "Adds Settings → Model manager with a wider settings panel: provider routes on the left, endpoint, protocol, default reasoning effort, API keys, per-provider proxy, and model editing on the right. Changes auto-save; models can be synced from the endpoint or added by hand, carry models.dev capability badges, and declare or probe their reasoning levels. Keys stay in the credential store behind a browser-side key manager, proxy rules are per provider, and everything is written through the settings service — no need to edit cordis.patch.yml."
   }
 }
