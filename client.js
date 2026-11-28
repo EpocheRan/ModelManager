@@ -599,7 +599,7 @@ window.__ModuleLoader__.load({
 .mm-button.primary:hover:not(:disabled) { background:var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary)); }
 .mm-button.ghost { border-color:transparent; color:var(--dsw-alias-label-secondary); }
 .mm-button.ghost:hover:not(:disabled) { color:var(--dsw-alias-label-primary); }
-.mm-button.danger { border-color:transparent; color:var(--dsw-alias-state-error-primary); }
+.mm-button.danger { border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); color:var(--dsw-alias-state-error-primary); }
 .mm-button.danger:hover:not(:disabled) { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
 .mm-button.small { height:27px; padding:0 8px; font-size:11px; }
 .mm-icon-button { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:0.5px solid transparent; border-radius:8px; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
@@ -636,7 +636,7 @@ window.__ModuleLoader__.load({
 .mm-footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-top:2px; }
 .mm-footer-note { flex:1 1 220px; font-size:11px; line-height:17px; color:var(--dsw-alias-label-secondary); }
 .mm-modal-backdrop { position:fixed; inset:0; z-index:1200; display:flex; align-items:center; justify-content:center; padding:24px; background:var(--dsw-alias-bg-mask-1, color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent)); backdrop-filter:var(--dsw-mask-blur, blur(2px)); }
-.mm-modal { display:flex; flex-direction:column; width:min(560px, 100%); max-height:min(82vh, 760px); border:0.5px solid var(--mm-line); border-radius:16px; background:var(--dsw-alias-bg-overlay); box-shadow:0 18px 60px color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent); }
+.mm-modal { display:flex; flex-direction:column; width:min(560px, 100%); max-height:min(82vh, 760px); border:0.5px solid var(--mm-line); border-radius:16px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 18px 60px color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent); }
 .mm-modal.wide { width:min(720px, 100%); }
 .mm-modal-head { display:flex; align-items:center; gap:10px; padding:15px 18px 10px; }
 .mm-modal-title { margin:0; flex:1 1 auto; font-size:14px; line-height:20px; font-weight:500; }
@@ -644,7 +644,7 @@ window.__ModuleLoader__.load({
 .mm-modal-foot { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 18px 16px; border-top:0.5px solid var(--mm-line); }
 .mm-option { display:flex; align-items:center; gap:9px; padding:7px 8px; border:0.5px solid transparent; border-radius:9px; cursor:pointer; }
 .mm-option:hover { background:var(--dsw-alias-bg-layer-2); }
-.mm-option.is-selected { border-color:var(--mm-line); background:var(--dsw-alias-bg-layer-2); }
+.mm-option.is-selected { border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
 .mm-option input { width:14px; height:14px; accent-color:var(--dsw-alias-brand-primary); }
 .mm-option-copy { min-width:0; flex:1 1 auto; display:flex; flex-direction:column; gap:1px; }
 .mm-option-name { font-size:12px; line-height:18px; }
@@ -1961,7 +1961,7 @@ window.__ModuleLoader__.load({
             title: isActive ? t('vaultDisable') : t('vaultEnable'),
             'aria-label': isActive ? t('vaultDisable') : t('vaultEnable'),
             'aria-pressed': isActive,
-            style: { color: isActive ? '#2ecc71' : 'inherit' },
+            style: { color: isActive ? 'var(--dsw-alias-state-success-primary)' : 'inherit' },
             onClick: () => { void (isActive ? disable(entry) : enable(entry)) },
           }, isActive ? '●' : '○'),
           h('span', {
@@ -2278,7 +2278,7 @@ window.__ModuleLoader__.load({
                     title: t('keySaved'),
                     'aria-label': t('keySaved'),
                     role: 'img',
-                    style: { position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', width: '9px', height: '9px', borderRadius: '50%', background: '#2ecc71', pointerEvents: 'none' },
+                    style: { position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', width: '9px', height: '9px', borderRadius: '50%', background: 'var(--dsw-alias-state-success-primary)', pointerEvents: 'none' },
                   })
                   : null,
                 h('input', {
@@ -2653,10 +2653,9 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState('builtin')
       const [query, setQuery] = useState('')
       const [selectedBuiltin, setSelectedBuiltin] = useState(snapshot.available[0]?.id ?? '')
-      const [key, setKey] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(undefined)
-      const [custom, setCustom] = useState({ route: '', displayName: '', baseURL: '', api: PROTOCOLS[0], key: '' })
+      const [custom, setCustom] = useState({ route: '', displayName: '', baseURL: '', api: PROTOCOLS[0] })
       const [candidates, setCandidates] = useState([])
       const [selected, setSelected] = useState(new Set())
       const [manualId, setManualId] = useState('')
@@ -2665,7 +2664,7 @@ window.__ModuleLoader__.load({
       const [warning, setWarning] = useState(undefined)
       const patchCustom = patch => {
         setCustom(current => ({ ...current, ...patch }))
-        if ('baseURL' in patch || 'api' in patch || 'key' in patch) {
+        if ('baseURL' in patch || 'api' in patch) {
           setCandidates([])
           setSelected(new Set())
           setSource(undefined)
@@ -2683,12 +2682,11 @@ window.__ModuleLoader__.load({
         ...manualId.trim() === '' ? [] : [{ id: manualId.trim(), name: manualId.trim() }],
       ].map(model => [model.id, model])).values()]
       const customReady = ROUTE_PATTERN.test(custom.route) && custom.baseURL.trim() !== '' && customModels.length > 0
-        && !(custom.api === GEMINI && custom.key.trim() === '')
       const addBuiltin = async () => {
         if (chosen === undefined || busy) return
         setBusy(true); setError(undefined)
         try {
-          const answer = await callHost({ action: 'add', mode: 'catalog', provider: chosen.id, ...key.trim() === '' ? {} : { key: key.trim() } })
+          const answer = await callHost({ action: 'add', mode: 'catalog', provider: chosen.id })
           onAdded(answer.state, chosen.id)
         } catch (failure) {
           setError(describeFailure(t, failure, 'saveFailed'))
@@ -2704,7 +2702,6 @@ window.__ModuleLoader__.load({
         try {
           const answer = await callHost({
             action: 'discover', live: true, baseURL: custom.baseURL.trim(), api: custom.api,
-            ...custom.key.trim() === '' ? {} : { apiKey: custom.key.trim() },
           })
           setCandidates(answer.models ?? [])
           setSelected(new Set((answer.models ?? []).map(model => model.id)))
@@ -2724,7 +2721,7 @@ window.__ModuleLoader__.load({
         try {
           const answer = await callHost({
             action: 'add', mode: 'custom', provider: custom.route.trim(), displayName: custom.displayName.trim(),
-            baseURL: custom.baseURL.trim(), api: custom.api, key: custom.key.trim() || undefined,
+            baseURL: custom.baseURL.trim(), api: custom.api,
             models: customModels.map(model => ({
               id: model.id,
               name: model.name,
@@ -2772,9 +2769,6 @@ window.__ModuleLoader__.load({
               provider.id === selectedBuiltin ? h(CheckIcon) : null,
             )),
           ),
-          chosen === undefined ? null : h(Field, { label: t('apiKey'), hint: t('keyHint') },
-            h('input', { className: 'mm-input', type: 'password', value: key, placeholder: t('keyPlaceholder'), 'aria-label': t('apiKey'), onChange: event => setKey(event.target.value), autoComplete: 'off' }),
-          ),
         ) : h('div', { className: 'mm-tab-panel' },
           h('p', { className: 'mm-hint' }, t('addCustomHint')),
           h('div', { className: 'mm-grid2' },
@@ -2788,14 +2782,9 @@ window.__ModuleLoader__.load({
           h(Field, { label: t('baseUrl') },
             h('input', { className: 'mm-input', value: custom.baseURL, placeholder: 'https://gateway.example/v1', 'aria-label': t('baseUrl'), onChange: event => patchCustom({ baseURL: event.target.value }) }),
           ),
-          h('div', { className: 'mm-grid2' },
-            h(Field, { label: t('protocol') },
-              h('select', { className: 'mm-select', value: custom.api, 'aria-label': t('protocol'), onChange: event => patchCustom({ api: event.target.value }) },
-                ...PROTOCOLS.map(api => h('option', { key: api, value: api }, protocolLabel(t, api)))),
-            ),
-            h(Field, { label: t('apiKey'), hint: t('keyHint') },
-              h('input', { className: 'mm-input', type: 'password', value: custom.key, placeholder: t('keyPlaceholder'), 'aria-label': t('apiKey'), onChange: event => patchCustom({ key: event.target.value }), autoComplete: 'off' }),
-            ),
+          h(Field, { label: t('protocol') },
+            h('select', { className: 'mm-select', value: custom.api, 'aria-label': t('protocol'), onChange: event => patchCustom({ api: event.target.value }) },
+              ...PROTOCOLS.map(api => h('option', { key: api, value: api }, protocolLabel(t, api)))),
           ),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
             h('button', { type: 'button', className: 'mm-button', disabled: fetching || custom.baseURL.trim() === '', onClick: () => { void fetchCustom() } }, fetching ? h('span', { className: 'mm-spinner' }) : h(SyncIcon), fetching ? t('fetching') : t('fetchModels')),

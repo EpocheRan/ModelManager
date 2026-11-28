@@ -1383,9 +1383,6 @@ async function addProvider(ctx, body) {
     }
     const baseURL = requiredUrl(body.baseURL)
     const api = requiredApi(body.api)
-    if (api === GEMINI && key === undefined) {
-      throw new PageFailure('key_required', 'The Gemini API protocol needs an API key')
-    }
     const models = materializeModels('piai', body.models, undefined, api)
     profile = {
       ...optionalString(body.displayName) === undefined ? {} : { displayName: optionalString(body.displayName) },
