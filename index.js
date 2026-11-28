@@ -17,9 +17,11 @@
  * @module @local/model-manager
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 /** Stable Cordis plugin name. */
 export const name = 'model-manager'
@@ -47,7 +49,10 @@ const ROUTE_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 /** Public model capability database; fetched once and cached for a day. */
 const MODELS_DEV_URL = 'https://models.dev/api.json'
 const MODELS_DEV_TTL_MS = 24 * 60 * 60 * 1000
-const MODELS_DEV_CACHE = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'storages', 'model-manager', 'models-dev.json')
+const STORAGE_DIR = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'storages', 'model-manager')
+const MODELS_DEV_CACHE = join(STORAGE_DIR, 'models-dev.json')
+const PROXY_FILE = join(STORAGE_DIR, 'proxy.json')
+const PROXY_PROBE_TIMEOUT_MS = 12000
 /** Route family -> models.dev provider ids to prefer when several list the same id. */
 const CAPABILITY_PROVIDER_ALIASES = {
   aliyun: ['alibaba', 'alibaba-cn', 'qwen', 'aliyun'],
@@ -85,6 +90,7 @@ export function apply(ctx) {
       fetch: request => handleRequest(ctx, request),
     }))
   })
+  void installProxyRouting(ctx).catch(error => ctx.logger.warn('model-manager: per-provider proxy disabled: ' + errorText(error)))
   ctx.logger.info('model-manager: Settings route ready')
 }
 
@@ -131,6 +137,12 @@ async function handleRequest(ctx, request) {
         return jsonResponse({ ok: true, result: await testKey(ctx, body) })
       case 'capabilities':
         return jsonResponse({ ok: true, ...await modelCapabilities(body) })
+      case 'proxy-state':
+        return jsonResponse({ ok: true, ...await proxyState() })
+      case 'proxy-save':
+        return jsonResponse({ ok: true, ...await proxySave(ctx, body) })
+      case 'proxy-test':
+        return jsonResponse({ ok: true, result: await proxyTest(body) })
       default:
         return jsonResponse({ ok: false, code: 'bad_request', error: 'unknown action' }, 400)
     }
@@ -911,6 +923,356 @@ async function modelCapabilities(body) {
     if (model !== undefined) capabilities[id] = projectCapability(model)
   }
   return { source: 'models.dev', fetchedAt, capabilities }
+}
+
+// ---------------------------------------------------------------------------
+// Per-provider proxy
+// ---------------------------------------------------------------------------
+
+/** Live per-provider proxy configuration, read from the plugin's own data file. */
+let proxyConfig
+/** Provider scope of the model stream currently being consumed. */
+const proxyScope = new AsyncLocalStorage()
+/** undici loaded from the running installation, memoized across fiber rebuilds. */
+let proxyUndici
+/** API hosts each route uses, for requests that carry no provider (discovery). */
+let proxyHosts = new Map()
+
+/** Well-known API roots a proxy test can reach through the tunnel. */
+const PROXY_PROBE_URLS = {
+  google: 'https://generativelanguage.googleapis.com/v1beta/models',
+  'google-vertex': 'https://aiplatform.googleapis.com/v1/projects',
+  openai: 'https://api.openai.com/v1/models',
+  'openai-codex': 'https://api.openai.com/v1/models',
+  anthropic: 'https://api.anthropic.com/v1/models',
+  deepseek: 'https://api.deepseek.com/models',
+  'deepseek-official': 'https://api.deepseek.com/models',
+  'deepseek-account': 'https://api.deepseek.com/models',
+  groq: 'https://api.groq.com/openai/v1/models',
+  mistral: 'https://api.mistral.ai/v1/models',
+  xai: 'https://api.x.ai/v1/models',
+}
+
+/** Read one error with its cause chain as one line. */
+function errorText(error) {
+  const parts = []
+  let current = error
+  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth += 1) {
+    if (current instanceof Error) {
+      parts.push(typeof current.code === 'string' ? current.message + ' (' + current.code + ')' : current.message)
+      current = current.cause
+    } else {
+      parts.push(String(current))
+      break
+    }
+  }
+  return parts.join(': ')
+}
+
+/** Normalize one stored provider entry, or drop it. */
+function normalizeProxyEntry(value) {
+  if (!isRecord(value)) return undefined
+  const host = stringOf(value.host)
+  const port = Number(value.port)
+  if (host === undefined || !Number.isInteger(port) || port < 1 || port > 65535) return undefined
+  return {
+    enabled: value.enabled === true,
+    protocol: value.protocol === 'socks5' ? 'socks5' : 'http',
+    host,
+    port,
+  }
+}
+
+/** Load the proxy file, seeding it from the retired proxy plugin on first run. */
+async function loadProxyConfig() {
+  if (proxyConfig !== undefined) return proxyConfig
+  try {
+    const raw = JSON.parse(await readFile(PROXY_FILE, 'utf8'))
+    const providers = {}
+    for (const [provider, value] of Object.entries(isRecord(raw?.providers) ? raw.providers : {})) {
+      const entry = normalizeProxyEntry(value)
+      if (entry !== undefined) providers[provider] = entry
+    }
+    proxyConfig = { providers }
+    return proxyConfig
+  } catch {
+    proxyConfig = await seedProxyConfig()
+    await saveProxyConfig()
+    return proxyConfig
+  }
+}
+
+/** Inherit enabled rules from the model proxy plugin this page replaces. */
+async function seedProxyConfig() {
+  const providers = {}
+  try {
+    const legacy = JSON.parse(await readFile(join(dirname(STORAGE_DIR), 'google-model-proxy', 'state.json'), 'utf8'))
+    for (const rule of Array.isArray(legacy?.rules) ? legacy.rules : []) {
+      if (!isRecord(rule) || rule.enabled !== true) continue
+      const host = stringOf(rule.host)
+      const port = Number(rule.port)
+      if (host === undefined || !Number.isInteger(port) || port < 1 || port > 65535) continue
+      for (const provider of Array.isArray(rule.providers) ? rule.providers : []) {
+        if (typeof provider !== 'string' || provider === '') continue
+        providers[provider] = { enabled: true, protocol: rule.protocol === 'socks5' ? 'socks5' : 'http', host, port }
+      }
+    }
+  } catch {
+    // No legacy rules to inherit.
+  }
+  return { providers }
+}
+
+/** Persist the live configuration; a read-only home keeps the memory copy. */
+async function saveProxyConfig() {
+  try {
+    await mkdir(dirname(PROXY_FILE), { recursive: true })
+    await writeFile(PROXY_FILE, JSON.stringify(proxyConfig), 'utf8')
+  } catch {
+    // The page still works for this process.
+  }
+}
+
+/** Collect the API hosts every route uses. */
+function refreshProxyHosts(ctx) {
+  const hosts = new Map()
+  const add = (provider, url) => {
+    try {
+      const host = new URL(url).hostname.toLowerCase()
+      if (host === '') return
+      const list = hosts.get(provider)
+      if (list === undefined) hosts.set(provider, [host])
+      else if (!list.includes(host)) list.push(host)
+    } catch {
+      // Not a URL; ignore.
+    }
+  }
+  for (const [provider, url] of Object.entries(KNOWN_BASE_URLS)) add(provider, url)
+  try {
+    for (const entry of ctx.llm.listConfigurableProviders()) {
+      if (typeof entry.defaultBaseURL === 'string') add(entry.provider, entry.defaultBaseURL)
+    }
+  } catch {
+    // The directory is unavailable; provider matching still works.
+  }
+  try {
+    for (const descriptor of readSettings(ctx).list) {
+      for (const [provider, profile] of Object.entries(descriptor.value?.providers ?? {})) {
+        if (isRecord(profile) && typeof profile.baseURL === 'string') add(provider, profile.baseURL)
+      }
+    }
+  } catch {
+    // Unreadable settings leave the static hosts only.
+  }
+  proxyHosts = hosts
+}
+
+/** The proxy entry that carries one request, by provider first and host second. */
+function proxyRuleFor(provider, host) {
+  const providers = proxyConfig?.providers ?? {}
+  if (typeof provider === 'string' && provider !== '') {
+    const entry = providers[provider]
+    if (entry !== undefined && entry.enabled === true) return entry
+  }
+  if (typeof host === 'string' && host !== '') {
+    for (const [id, entry] of Object.entries(providers)) {
+      if (entry.enabled !== true) continue
+      if ((proxyHosts.get(id) ?? []).includes(host)) return entry
+    }
+  }
+  return undefined
+}
+
+/** Render one entry as the proxy URL undici agents take. */
+function proxyEndpoint(rule) {
+  return (rule.protocol === 'socks5' ? 'socks5' : 'http') + '://' + rule.host + ':' + String(rule.port)
+}
+
+/** Build one undici proxy dispatcher. */
+function createProxyAgent(module, rule) {
+  const endpoint = proxyEndpoint(rule)
+  if (rule.protocol === 'socks5') {
+    if (typeof module.Socks5ProxyAgent !== 'function') throw new Error('this undici cannot use SOCKS5')
+    return new module.Socks5ProxyAgent(endpoint)
+  }
+  return new module.ProxyAgent({ uri: endpoint })
+}
+
+/** Build the router that delegates selected requests to a proxy agent. */
+function createProxyRouter(module, previous, agents, logger) {
+  return class ProxyRouter extends module.Dispatcher {
+    dispatch(opts, handler) {
+      const store = proxyScope.getStore()
+      const provider = typeof store?.provider === 'string' ? store.provider : undefined
+      let host = ''
+      try {
+        host = new URL(String(opts?.origin)).hostname.toLowerCase()
+      } catch {
+        host = ''
+      }
+      const rule = proxyRuleFor(provider, host)
+      if (rule === undefined) return previous.dispatch(opts, handler)
+      try {
+        const endpoint = proxyEndpoint(rule)
+        let agent = agents.get(endpoint)
+        if (agent === undefined) {
+          agent = createProxyAgent(module, rule)
+          agents.set(endpoint, agent)
+        }
+        return agent.dispatch(opts, handler)
+      } catch (error) {
+        logger.warn('model-manager: proxy ' + proxyEndpoint(rule) + ' unusable (' + errorText(error) + '); request stays direct')
+        return previous.dispatch(opts, handler)
+      }
+    }
+    close() {
+      return Promise.resolve()
+    }
+    destroy() {
+      return Promise.resolve()
+    }
+  }
+}
+
+/** Candidate node_modules roots of the running installation. */
+function candidateModuleRoots() {
+  const roots = []
+  const installDir = process.env.DSH_INSTALL_DIR
+  if (typeof installDir === 'string' && installDir !== '') roots.push(resolve(installDir, '..', '..'))
+  const execDir = dirname(process.execPath)
+  roots.push(join(execDir, 'resources', 'app.asar', 'dsh', 'node_modules'))
+  roots.push(join(execDir, 'resources', 'app', 'dsh', 'node_modules'))
+  roots.push(join(execDir, '..', 'resources', 'app.asar', 'dsh', 'node_modules'))
+  return [...new Set(roots)]
+}
+
+/** Load undici from the running installation; a profile plugin cannot see it. */
+async function loadUndiciModule() {
+  if (proxyUndici !== undefined) return proxyUndici
+  const required = ['Dispatcher', 'ProxyAgent', 'getGlobalDispatcher', 'setGlobalDispatcher']
+  for (const root of candidateModuleRoots()) {
+    try {
+      const requireFrom = createRequire(join(root, 'model-manager-anchor.js'))
+      const module = requireFrom('undici')
+      if (required.every(name => typeof module[name] === 'function')) {
+        proxyUndici = module
+        return module
+      }
+    } catch {
+      // Not this root.
+    }
+  }
+  throw new Error('undici is unreachable from the running installation')
+}
+
+/** Install the dispatcher and per-stream provider scope once the plugin starts. */
+async function installProxyRouting(ctx) {
+  await loadProxyConfig()
+  refreshProxyHosts(ctx)
+  const module = await loadUndiciModule()
+  const agents = new Map()
+  const previous = module.getGlobalDispatcher()
+  const logger = ctx.logger
+  const Router = createProxyRouter(module, previous, agents, logger)
+  const router = new Router()
+  ctx.effect(() => {
+    try {
+      module.setGlobalDispatcher(router)
+    } catch (error) {
+      logger.warn('model-manager: cannot install the proxy dispatcher: ' + errorText(error))
+      return () => {}
+    }
+    return async () => {
+      try {
+        module.setGlobalDispatcher(previous)
+      } catch {
+        // The previous dispatcher stays installed.
+      }
+      await Promise.all([...agents.values()].map(agent => Promise.resolve(agent.close?.()).catch(() => {})))
+      agents.clear()
+    }
+  })
+  ctx.on('llm/stream', (options, next) => {
+    const provider = typeof options?.provider === 'string' ? options.provider : ''
+    const scope = { provider }
+    return (async function* scoped() {
+      const source = proxyScope.run(scope, () => next())
+      const iterator = source[Symbol.asyncIterator]()
+      try {
+        while (true) {
+          const step = await proxyScope.run(scope, () => iterator.next())
+          if (step.done === true) break
+          yield step.value
+        }
+      } finally {
+        try {
+          await proxyScope.run(scope, () => iterator.return?.())
+        } catch {
+          // A consumer that stopped the source needs no second close.
+        }
+      }
+    })()
+  })
+}
+
+/** Describe the live proxy configuration for the page. */
+async function proxyState() {
+  await loadProxyConfig()
+  return { providers: proxyConfig.providers }
+}
+
+/** Write one provider's proxy entry. */
+async function proxySave(ctx, body) {
+  const provider = requiredString(body.provider, 'provider')
+  await loadProxyConfig()
+  const providers = { ...proxyConfig.providers }
+  if (body.proxy === null || body.proxy === undefined) {
+    delete providers[provider]
+  } else {
+    const entry = normalizeProxyEntry(body.proxy)
+    if (entry === undefined) throw new PageFailure('invalid_proxy', 'proxy host and port are required')
+    providers[provider] = entry
+  }
+  proxyConfig = { providers }
+  await saveProxyConfig()
+  refreshProxyHosts(ctx)
+  return { providers }
+}
+
+/** Test one proxy by asking a provider endpoint through it. */
+async function proxyTest(body) {
+  const provider = stringOf(body.provider)
+  const entry = isRecord(body.proxy) ? normalizeProxyEntry({ ...body.proxy, enabled: true }) : undefined
+  if (entry === undefined) throw new PageFailure('invalid_proxy', 'proxy host and port are required')
+  const module = await loadUndiciModule().catch(error => {
+    throw new PageFailure('proxy_unavailable', errorText(error), 503)
+  })
+  const url = stringOf(body.url) ?? PROXY_PROBE_URLS[provider] ?? 'https://www.google.com/generate_204'
+  const started = Date.now()
+  let agent
+  try {
+    agent = createProxyAgent(module, entry)
+  } catch (error) {
+    return { ok: false, message: errorText(error) }
+  }
+  try {
+    const response = await module.request(url, {
+      method: 'GET',
+      dispatcher: agent,
+      headers: { accept: '*/*' },
+      signal: AbortSignal.timeout(PROXY_PROBE_TIMEOUT_MS),
+    })
+    await response.body?.dump?.()
+    return { ok: true, status: response.statusCode, latencyMs: Date.now() - started }
+  } catch (error) {
+    return { ok: false, status: 0, message: errorText(error), latencyMs: Date.now() - started }
+  } finally {
+    try {
+      await agent?.close?.()
+    } catch {
+      // Closing a failed agent is best-effort.
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

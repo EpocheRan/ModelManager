@@ -148,6 +148,14 @@ window.__ModuleLoader__.load({
         capDocument: 'Document',
         capTool: 'Tool calls',
         capReasoning: 'Reasoning',
+        proxyTitle: 'Proxy',
+        proxyHint: 'Model requests for this provider go through the proxy; switched off, they connect directly.',
+        proxyProtocol: 'Proxy protocol',
+        proxyHost: 'Proxy host',
+        proxyPort: 'Proxy port',
+        proxyTest: 'Test proxy',
+        proxyTestOk: 'Proxy reachable',
+        proxyTestFail: 'Proxy unreachable',
         text: 'Text',
         image: 'Image',
         reasoning: 'Reasoning levels',
@@ -390,6 +398,14 @@ window.__ModuleLoader__.load({
         capDocument: '文档',
         capTool: '工具调用',
         capReasoning: '推理',
+        proxyTitle: '代理',
+        proxyHint: '该供应商的模型请求走此代理；关闭则直连。',
+        proxyProtocol: '代理协议',
+        proxyHost: '代理地址',
+        proxyPort: '代理端口',
+        proxyTest: '测试代理',
+        proxyTestOk: '代理可用',
+        proxyTestFail: '代理不可用',
         text: '文本',
         image: '图片',
         reasoning: '推理档位',
@@ -1997,6 +2013,111 @@ window.__ModuleLoader__.load({
     }
 
     /** One provider's full editor. */
+    /** Per-provider proxy switch, address, and connectivity test. */
+    function ProxySection({ provider, t }) {
+      const [config, setConfig] = useState(null)
+      const [test, setTest] = useState({ phase: 'idle' })
+      const [saving, setSaving] = useState(false)
+      const timer = useRef()
+      useEffect(() => {
+        let cancelled = false
+        setConfig(null)
+        setTest({ phase: 'idle' })
+        void callHost({ action: 'proxy-state' }, 15000)
+          .then(answer => {
+            if (cancelled) return
+            setConfig(answer.providers?.[provider.id] ?? { enabled: false, protocol: 'http', host: '', port: '' })
+          })
+          .catch(() => {
+            if (!cancelled) setConfig({ enabled: false, protocol: 'http', host: '', port: '' })
+          })
+        return () => { cancelled = true }
+      }, [provider.id])
+      useEffect(() => () => clearTimeout(timer.current), [])
+      if (config === null) return null
+      const save = (next) => {
+        setConfig(next)
+        setTest({ phase: 'idle' })
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => {
+          setSaving(true)
+          void callHost({ action: 'proxy-save', provider: provider.id, proxy: next }, 15000)
+            .catch(() => {})
+            .finally(() => setSaving(false))
+        }, 500)
+      }
+      const patchConfig = values => save({ ...config, ...values })
+      const runTest = async () => {
+        setTest({ phase: 'busy' })
+        try {
+          const answer = await callHost({ action: 'proxy-test', provider: provider.id, proxy: config }, 30000)
+          const result = answer.result ?? {}
+          setTest(result.ok === true
+            ? { phase: 'ok', latencyMs: result.latencyMs, status: result.status }
+            : { phase: 'fail', message: result.message })
+        } catch (error) {
+          setTest({ phase: 'fail', message: describeFailure(t, error, 'proxyTestFail') })
+        }
+      }
+      const enabled = config.enabled === true
+      const ready = enabled && String(config.host ?? '') !== '' && Number(config.port) > 0
+      const dot = test.phase === 'ok'
+        ? 'var(--dsw-alias-state-success-primary)'
+        : 'var(--dsw-alias-state-error-primary)'
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '7px', paddingTop: '12px', borderTop: '1px dashed var(--mm-line)' } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('span', { className: 'mm-label', style: { marginRight: '2px' } }, t('proxyTitle')),
+          h('button', {
+            type: 'button', role: 'switch', 'aria-checked': enabled, 'aria-label': t('proxyTitle'),
+            onClick: () => patchConfig({ enabled: !enabled }),
+            style: {
+              position: 'relative', width: '38px', height: '22px', padding: 0, cursor: 'pointer', flex: 'none',
+              borderRadius: '11px', border: '0.5px solid var(--mm-line-strong)',
+              background: enabled ? 'var(--dsw-alias-brand-primary)' : 'transparent',
+            },
+          }, h('span', {
+            'aria-hidden': 'true',
+            style: {
+              position: 'absolute', top: '2px', left: enabled ? '18px' : '2px', width: '16px', height: '16px',
+              borderRadius: '50%', transition: 'left .15s ease',
+              background: enabled ? 'var(--dsw-alias-label-primary-foreground)' : 'var(--dsw-alias-label-secondary)',
+            },
+          })),
+          h('select', {
+            className: 'mm-select', style: { width: '104px' }, value: config.protocol, 'aria-label': t('proxyProtocol'),
+            disabled: !enabled, onChange: event => patchConfig({ protocol: event.target.value }),
+          },
+            h('option', { value: 'http' }, 'HTTP'),
+            h('option', { value: 'socks5' }, 'SOCKS5'),
+          ),
+          h('input', {
+            className: 'mm-input', style: { flex: '1 1 150px', width: 'auto', minWidth: '120px' },
+            value: config.host ?? '', placeholder: '127.0.0.1', 'aria-label': t('proxyHost'), disabled: !enabled,
+            onChange: event => patchConfig({ host: event.target.value.trim() }),
+          }),
+          h('input', {
+            className: 'mm-input', style: { width: '84px', flex: 'none' }, value: String(config.port ?? ''),
+            placeholder: '10809', inputMode: 'numeric', 'aria-label': t('proxyPort'), disabled: !enabled,
+            onChange: event => patchConfig({ port: Number(event.target.value.replace(/[^0-9]/g, '')) || '' }),
+          }),
+          h('button', {
+            type: 'button', className: 'mm-icon-button', title: t('proxyTest'), 'aria-label': t('proxyTest'),
+            disabled: !ready || test.phase === 'busy', onClick: () => { void runTest() },
+          }, h(PulseIcon, { size: 16 })),
+          h('span', {
+            role: 'img',
+            'aria-label': test.phase === 'ok' ? t('proxyTestOk') : t('proxyTestFail'),
+            title: test.phase === 'ok'
+              ? t('proxyTestOk') + (test.latencyMs === undefined ? '' : ' · ' + String(test.latencyMs) + 'ms')
+              : (test.message ?? t('proxyTestFail')),
+            style: { width: '9px', height: '9px', borderRadius: '50%', flex: 'none', background: dot },
+          }),
+        ),
+        test.phase === 'fail' && test.message !== undefined ? h('p', { className: 'mm-error' }, test.message) : null,
+        h('p', { className: 'mm-hint' }, saving ? t('saving') : t('proxyHint')),
+      )
+    }
+
     function ProviderDetail(props) {
       const { provider, draft, dirty, saving, saved, saveError, keyDraft, removeKey, revealKey, writable, t } = props
       const [vaultOpen, setVaultOpen] = useState(false)
@@ -2190,6 +2311,7 @@ window.__ModuleLoader__.load({
             removeKey ? h('p', { className: 'mm-hint' }, t('removeKeyHint')) : null,
             keyNotice === undefined ? null : h('p', { className: 'mm-hint' }, keyNotice),
           ),
+          known ? h(ProxySection, { provider, t }) : null,
           !writable ? h('p', { className: 'mm-hint' }, t('readOnly')) : null,
         ),
         vaultOpen ? h(Drawer, {
