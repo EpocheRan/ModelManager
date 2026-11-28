@@ -1,0 +1,4 @@
+# Model manager: one Host row behind the Settings page's authenticated route.
+- insert:
+    - id: model-manager
+      name: '@local/model-manager'
