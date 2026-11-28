@@ -1,107 +1,93 @@
 # Model manager
 
-A provider and model management page at **Settings → Model manager**. It keeps
-the provider list, connection fields, model list, capabilities, and reasoning
-levels in one place instead of spreading them across the Models cards and
-`cordis.patch.yml`.
+A provider and model management page at **Settings → Model manager** for DeepSeek
+Harness. It keeps provider routes, connection fields, model lists, capability
+data, reasoning levels, API keys, and per-provider proxies in one place instead
+of spreading them across the Models cards and `cordis.patch.yml`.
 
-## What it does
+![Model manager settings page](assets/screenshot-model-manager.webp)
 
-- Lists configured provider routes with live registration state, key status,
-  model count, and account/provider kind.
-- Edits display name, endpoint, protocol, and the API key for pi-ai routes.
-  DeepSeek's official route exposes its endpoint, default reasoning effort, and
-  model list; the account route is read-only.
-- Every edit applies automatically after a short debounce; there is no Apply or
-  Save button. The footer reports saving, saved, or a retryable failure.
-- **Sync models** opens a right-to-left drawer and asks the Host to interrogate
-  the endpoint. It uses the endpoint, protocol, and API key currently shown in
-  the editor; the key itself never reaches the browser after it is stored. A
-  built-in provider whose endpoint cannot be reached falls back to the installed
-  catalog and says so. Each discovered model has a `+` control that adds it
-  immediately; configured models the endpoint does not list stay. The drawer
-  also has a two-step **Remove all models** action.
-- The model row keeps its capability badges and puts **settings** and **remove**
-  at the far right. The gear opens a right-to-left drawer with the model fields.
-  **Add manually** opens the same drawer with a blank model; the separate
-  "Add model" button is gone, and there is no "restore default" action.
-- Shows each model's context window, output cap, input types, description, and
-  the adapter's actual reasoning metadata. For models the page can edit,
-  reasoning levels can be declared explicitly, inherited from the catalog, or
-  disabled. A model's protocol-dependent levels follow the protocol currently
-  selected in the editor, not the last saved one.
-- The Settings panel follows the window width while the plugin is active, and
-  the other Settings sections are allowed to fill it too. The provider list and
-  the right-hand detail column scroll independently; the page header stays put.
-- Both drawers are measured against the Settings content area, so they stay
-  inside the settings surface instead of covering the whole window.
-- Inside the model reasoning editor, **Probe levels** asks the provider endpoint
-  itself, one real request per candidate (`off`, `minimal`, `low`, `medium`,
-  `high`, `xhigh`, `max`, `none`), and reports the accepted ones with their
-  reasoning-token count. It bypasses the local `reasoningEfforts` map (a 404
-  retries the next wire protocol), costs a few hundred tokens per level, and
-  accepted levels can be applied in one click.
-- **Key manager**: a drawer next to the API key field keeps several keys per
-  provider in the browser, reveals/copies/edits/deletes them, tests one against
-  the endpoint, and writes the enabled key into the credential store. Opening it
-  imports the currently stored credential so the saved key appears there too.
-- **Proxy** at the bottom of the connection card routes this provider's model
-  requests through an HTTP or SOCKS5 proxy: a switch, protocol/host/port fields,
-  and a connectivity test whose dot turns green on success. Rules live in
-  `$DSH_HOME/storages/model-manager/proxy.json`; the first run inherits them from
-  the retired **Model proxy** plugin. The Host installs an undici dispatcher and
-  scopes each `llm/stream` to its provider, so provider discovery follows the
-  same route through a host match.
-- **Default effort** (`reasoning`) is edited on the provider card for pi-ai
-  routes; the model selector then starts on that level.
-- Model rows show **models.dev** capability badges — input modalities
-  (text/image/audio/video/pdf), tool calls, and reasoning — fetched once and
-  cached for a day under `$DSH_HOME/storages/model-manager/models-dev.json`.
-  Unknown ids fall back to the adapter's own input types.
-- The sync drawer groups discovered models by name prefix (`qwen`, `qwen3.8`,
-  `qwen4`, …) with one-row tags and a chevron that expands the rest.
+## Features
+
+### Providers
+
+- Lists every configured provider route with its logo, display name, route id,
+  model count, and a live status dot (green: usable, orange: missing a key).
+- Each provider card shows **已启用 / 内置 / N 个模型** tags, its protocol, and a
+  **删除供应商** action. The account route is read-only.
+- Edits **display name**, **API endpoint**, **API protocol**, and **default
+  reasoning effort**; every edit saves automatically after a short debounce and
+  the footer reports saving/saved/retry states. There is no Apply button.
+- Built-in providers keep their protocol locked to the one their adapter
+  speaks; custom routes choose from the installed protocols.
+- **Add provider** offers the installed catalog (searchable, one row per
+  provider) or a **custom API** tab where you enter the route id, display name,
+  base URL, and protocol, then fetch the endpoint's model list live or type a
+  model id by hand. No API key is required at add time — keys are set on the
+  provider card afterwards.
 - A pi-ai catalog route that duplicates a native adapter (for example
   `deepseek` next to `deepseek-official`) is hidden while it is unconfigured.
-- Adds an installed provider, adds a custom API route, or removes a user-layer
-  pi-ai route. Provider IDs and model IDs are not rewritten behind your back.
-  Provider marks are real logos where available and a neutral glyph otherwise;
+
+### Models
+
+- Every model row shows its real capabilities as icons: input modalities
+  (text / image / audio / video / PDF), tool calls, and reasoning — read from
+  [models.dev](https://models.dev) and cached locally for a day. Context window,
+  output cap, declared reasoning levels, and an **已配置** tag follow.
+- **Sync models** opens a drawer that interrogates the endpoint with the
+  endpoint, protocol, and key currently in the editor (the key never returns to
+  the browser once stored). Name-prefix tags (`all`, `qwen`, `qwen3.8`, …) filter
+  the discovered list; each model has a one-click add. Configured models the
+  endpoint no longer lists are kept. A two-step **Remove all models** action
+  clears the list for a fresh sync.
+- **手动添加** opens the same editor with a blank model.
+- The model editor (`gear` on the row) writes id, display name, context window,
+  maximum output, input types, and reasoning levels:
+  - input types are **text** and **image** — the two modalities DSH messages
+    actually carry; audio/video/document found in the catalog are shown
+    read-only with an explanation
+  - reasoning levels can be **inherited** from the catalog/endpoint, **custom**
+    (add a row per level and map it to the API value the endpoint expects), or
+    **off**
+- **Probe levels** sends one real request per candidate level directly to the
+  provider endpoint (bypassing the local effort map), reports which levels are
+  accepted with their reasoning-token count, and applies the accepted set in one
+  click. A wrong inferred protocol retries the next wire protocol instead of
+  reporting the wrong endpoint's 404.
+- Models can be removed from the row; the last model of an active route is
+  refused because DSH needs at least one.
+
+### API keys
+
+- **Key manager** (button next to the key field) keeps several keys per
+  provider in the browser, lets you enable exactly one, reveal/copy/edit/delete
+  them, and test one against the endpoint. Enabling a key writes it into the DSH
+  credential store, which is what the model layer reads.
+- Opening the drawer imports the currently stored credential so the saved key
+  appears there too. The key field itself is write-only from the page: only a
+  redacted descriptor is ever sent to the browser.
+
+### Per-provider proxy
+
+- Each provider card has a **proxy** block at the bottom: a switch, protocol
+  (HTTP / SOCKS5), host, port, a **test** action, and a status dot that is red
+  until the endpoint answers through the proxy.
+- Rules are per provider, stored in `$DSH_HOME/storages/model-manager/proxy.json`;
+  the first run inherits rules from the retired **Model proxy** plugin.
+- The Host installs an undici dispatcher and scopes every `llm/stream` to its
+  provider through `AsyncLocalStorage`, so only that provider's requests take the
+  tunnel. Requests with no provider of their own (model discovery) match by
+  destination host; everything else keeps the dispatcher it already had.
+
+### The page itself
+
+- While active, the Settings panel widens to the window and gives the provider
+  column and the detail column independent scrolling.
+- Drawers are measured against the Settings content area, so they stay inside
+  the surface instead of covering the whole window.
+- Provider marks are real logos where available and a neutral glyph otherwise;
   duplicate name/id lines are suppressed.
-
-## Persistence and limits
-
-- All changes are written through the Host `settings` and `credentials`
-  services. The plugin never parses or rewrites `cordis.patch.yml` itself; the
-  profile's settings document still stores the resulting user-layer values.
-- API keys are write-only from the page. The browser receives only the redacted
-  credential descriptor; clearing a key removes that reference and may affect
-  other features using the same reference.
-- Sync verifies the endpoint's model listing, not inference. A provider can
-  list a model that rejects requests; the model editor is the place to correct
-  its protocol, endpoint, or capabilities.
-- DSH requires at least one model on an active route. **Remove all models**
-  clears the drawer so a new set can be added, but closing with an empty list
-  restores the previous list and explains the constraint; removing the last
-  model from a row is refused for the same reason.
-- Reasoning levels are model capabilities, not a provider-wide setting. A model
-  with no metadata or declaration has no effort menu; after saving a model, the
-  adapter's metadata may make new levels visible.
-- The page cannot edit the account route's models, and it does not offer
-  Bedrock/Vertex/Azure/Codex-specific authentication, which no single key and
-  endpoint can describe. Use the shipped Models page or composition
-  configuration for those provider-native credential flows.
-- Deleting a provider removes its user-layer profile. An installed catalog
-  provider remains available to add again; deleting a custom route also removes
-  its model list.
-
-Provider marks are embedded from Simple Icons (CC0) and LobeHub icons (MIT),
-plus the official Google G; all trademarks belong to their owners and are used
-only to identify the provider.
-
-## Files
-
-- `index.js` — the authenticated `/api/model-manager` route: state, discovery,
-  save, add, and delete operations.
-- `client.js` — the Settings page.
+- All surfaces follow the DSH theme tokens, so light and dark themes both work.
 
 ## Install and use
 
@@ -127,26 +113,16 @@ provides both the manager and pnpm) and a version that satisfies this package's
 After installing, confirm the bundle is enabled on the **Plugins** page and open
 **Settings → Model manager**. On first use:
 
-1. Add or open a provider card, set the endpoint, protocol, and API key (or keep
-   the account route, which is read-only), and let the debounced save finish.
-2. Use **Sync models** to import what the endpoint serves; search or filter by
-   the name tags, then confirm.
+1. Add or open a provider card, set the endpoint and protocol, and add an API key
+   (or keep the account route, which is read-only).
+2. Use **Sync models** to import what the endpoint serves; filter by the name
+   tags, then confirm.
 3. Set a **Default effort** on the provider card if the route should start on a
    specific reasoning level.
-4. Open **Key manager** to keep several keys, switch the active one, and test
-   connectivity.
+4. Open **Key manager** to keep several keys and test connectivity.
 5. Open a model's gear and use **Probe levels** to learn which reasoning levels
-   the endpoint actually accepts and with how much thinking.
-
-**Notes**
-
-- API keys live in the DSH credential store; the key-manager list itself is
-  browser-local (localStorage), and the enabled key is what the model layer
-  reads. Nothing secret is committed to this repository.
-- Model rows read capabilities from <https://models.dev>; without network access
-  the badges fall back to the adapter's input types.
-- Uninstalling the bundle removes its rows and leaves provider configuration in
-  the profile's settings document untouched.
+   the endpoint really accepts.
+6. If the provider needs a proxy, enable the **proxy** block and test it.
 
 ## 安装与使用
 
@@ -167,15 +143,61 @@ After installing, confirm the bundle is enabled on the **Plugins** page and open
 
 安装后在**插件**页确认 bundle 已启用，打开**设置 → 模型管理**。首次使用：
 
-1. 添加/打开供应商卡片，填写地址、协议、API 密钥（账号路由只读），等防抖保存完成。
+1. 添加/打开供应商卡片，填写地址、协议、API 密钥（账号路由只读）。
 2. **同步模型**：按名称标签筛选后导入端点实际提供的模型。
 3. 需要时在供应商卡片设置**默认档位**。
 4. 打开**密钥管理**：保存多把密钥、切换启用、检测连通性。
-5. 打开模型的齿轮，用**探测档位**确认端点真正接受哪些推理档位及对应思考量。
+5. 打开模型的齿轮，用**探测档位**确认端点真正接受哪些推理档位。
+6. 供应商需要代理时，打开底部的**代理**模块并测试。
 
-**注意**
+## 实现方式
 
-- 密钥存在 DSH 凭据库；密钥管理列表保存在浏览器本地（localStorage），启用中的
-  那把会被模型层读取。仓库内不含任何密钥。
-- 模型能力来自 <https://models.dev>，离线时回退到适配器自带的输入类型。
-- 卸载 bundle 只移除插件行，不会改动 profile 设置文档里的供应商配置。
+- **Host 半（`index.js`）**：通过 `connection.fetch` 注册认证路由
+  `/api/model-manager`，处理 `state`、`discover`、`save`、`add`、`delete`、
+  `probe-reasoning`、`key-*`、`capabilities`、`proxy-*`。所有修改都经 DSH 的
+  `settings` / `credentials` 服务写入 profile 设置文档，插件不直接解析
+  `cordis.patch.yml`。
+- 模型能力来自 <https://models.dev>，首次读取后缓存 24 小时到
+  `$DSH_HOME/storages/model-manager/models-dev.json`；离线时回退到适配器自带的
+  输入类型。
+- **Client 半（`client.js`）**：一个设置分区 + 左右两栏页面，抽屉、弹窗、密钥
+  管理、代理块都在客户端渲染，全部使用 DSH 的插槽与主题 token。
+
+## Persistence and limits
+
+- Provider and model edits are written through the Host `settings` and
+  `credentials` services; the profile's settings document stores the resulting
+  user-layer values.
+- API keys live in the DSH credential store. The key-manager list itself is
+  browser-local (`localStorage`), so it does not travel to another machine; the
+  enabled key is what the model layer reads.
+- Proxy rules live in `$DSH_HOME/storages/model-manager/proxy.json`.
+- Sync verifies the endpoint's model listing, not inference: a provider can list
+  a model that rejects requests; the model editor is the place to correct its
+  protocol, endpoint, or capabilities.
+- Reasoning levels are model capabilities, not a provider-wide setting; a model
+  with no metadata has no effort menu until one is declared.
+- DSH needs at least one model on an active route: closing the editor with an
+  empty list restores the previous list and explains the constraint.
+- The page cannot edit the account route's models and does not offer
+  Bedrock/Vertex/Azure/Codex-specific authentication, which no single key and
+  endpoint can describe.
+- Deleting a provider removes its user-layer profile; an installed catalog
+  provider remains available to add again.
+- The proxy covers this Host process only: spawned child processes, sandboxed
+  `run_code` runtimes, workflow workers, terminals, and other applications keep
+  their own transport.
+
+## Files
+
+- `index.js` — the authenticated `/api/model-manager` route: state, discovery,
+  save, add, delete, capability lookup, reasoning probe, key actions,
+  per-provider proxy state and test.
+- `client.js` — the Settings page.
+- `cordis.patch.yml` — the plugin row.
+- `locale/{en,zh}.json`, `icon.svg` — display metadata.
+- `assets/screenshot-model-manager.webp` — the screenshot above.
+
+Provider marks are embedded from Simple Icons (CC0) and LobeHub icons (MIT),
+plus the official Google G; all trademarks belong to their owners and are used
+only to identify the provider.

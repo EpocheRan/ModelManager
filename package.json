@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "@local/model-manager",
   "version": "1.5.0",
   "private": true,
@@ -16,6 +16,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "assets",
     "README.md"
   ],
   "dsh": {
@@ -32,3 +33,4 @@
     }
   }
 }
+
