@@ -156,6 +156,7 @@ window.__ModuleLoader__.load({
         proxyTest: 'Test proxy',
         proxyTestOk: 'Proxy reachable',
         proxyTestFail: 'Proxy unreachable',
+        inputTypesCatalogHint: 'DSH messages carry text and images only; audio, video, and documents come from the model catalog and are display-only.',
         text: 'Text',
         image: 'Image',
         reasoning: 'Reasoning levels',
@@ -406,6 +407,7 @@ window.__ModuleLoader__.load({
         proxyTest: '测试代理',
         proxyTestOk: '代理可用',
         proxyTestFail: '代理不可用',
+        inputTypesCatalogHint: 'DSH 的消息内容只支持文本与图片；音频、视频、文档来自模型目录，仅作展示。',
         text: '文本',
         image: '图片',
         reasoning: '推理档位',
@@ -1309,6 +1311,17 @@ window.__ModuleLoader__.load({
       const selected = providers.find(provider => provider.id === selectedId) ?? null
       selectedRef.current = selected
 
+      const [capabilities, setCapabilities] = useState({})
+      useEffect(() => {
+        const ids = (selected?.models ?? []).map(model => model.id).filter(id => typeof id === 'string' && id !== '')
+        if (ids.length === 0) { setCapabilities({}); return undefined }
+        let cancelled = false
+        void callHost({ action: 'capabilities', provider: selected.id, models: ids }, 45000)
+          .then(answer => { if (!cancelled) setCapabilities(answer.capabilities ?? {}) })
+          .catch(() => { if (!cancelled) setCapabilities({}) })
+        return () => { cancelled = true }
+      }, [selected?.id, selected?.models])
+
       useEffect(() => {
         if (providers.length === 0) { setSelectedId(null); return }
         if (providers.some(provider => provider.id === selectedId)) return
@@ -1641,7 +1654,7 @@ window.__ModuleLoader__.load({
               ))
               : h(ProviderDetail, {
                 provider: selected, draft, dirty, saving, saved, saveError,
-                keyDraft, removeKey, revealKey,
+                keyDraft, removeKey, revealKey, capabilities,
                 writable: snapshot?.writable !== false,
                 onKey: changeKey, onReveal: setRevealKey, onRemoveKey: changeRemoveKey,
                 onPatch: patchDraft, onPatchModel: patchModel,
@@ -1667,6 +1680,7 @@ window.__ModuleLoader__.load({
           ? h(ModelSettingsDrawer, {
             model: draft.models[editingModel], index: editingModel,
             provider: selected, api: draft.api, canEdit: snapshot?.writable !== false,
+            capabilities,
             saving, saveError,
             t, onPatch: patch => patchModel(editingModel, patch), onRemove: () => removeModelAt(editingModel),
             onProbe: modelId => probeModelReasoning(modelId),
@@ -2123,16 +2137,6 @@ window.__ModuleLoader__.load({
       const [vaultOpen, setVaultOpen] = useState(false)
       const [keyCopied, setKeyCopied] = useState(false)
       const [keyNotice, setKeyNotice] = useState(undefined)
-      const [capabilities, setCapabilities] = useState({})
-      useEffect(() => {
-        const ids = (provider.models ?? []).map(model => model.id).filter(id => typeof id === 'string' && id !== '')
-        if (ids.length === 0) { setCapabilities({}); return undefined }
-        let cancelled = false
-        void callHost({ action: 'capabilities', provider: provider.id, models: ids }, 45000)
-          .then(answer => { if (!cancelled) setCapabilities(answer.capabilities ?? {}) })
-          .catch(() => { if (!cancelled) setCapabilities({}) })
-        return () => { cancelled = true }
-      }, [provider.id, provider.models])
       if (draft === null) return null
       const account = provider.kind === 'account'
       const deepseek = provider.kind === 'deepseek'
@@ -2320,7 +2324,7 @@ window.__ModuleLoader__.load({
           wide: true,
           onClose: () => setVaultOpen(false),
         }, h(KeyVault, { provider, draft, t, vault: props.vault, disabled: !canEdit, onChanged: props.onRefresh })) : null,
-        h(ModelList, { ...props, provider, draft, readOnly: !canEdit, capabilities }),
+        h(ModelList, { ...props, provider, draft, readOnly: !canEdit, capabilities: props.capabilities }),
         h('div', { className: 'mm-footer' },
           h('span', { className: 'mm-footer-note' }, t('autoSaveHint')),
           h('span', {
@@ -2420,7 +2424,11 @@ window.__ModuleLoader__.load({
     }
 
     /** The model editor used inside the right-to-left drawer. */
-    function ModelEditor({ model, provider, api, levels, canEdit, t, onPatch, onProbe }) {
+    function ModelEditor({ model, provider, api, levels, canEdit, t, onPatch, onProbe, capabilities }) {
+      const catalogInput = capabilities?.[model.id]?.input
+      const extraInputs = (Array.isArray(catalogInput) ? catalogInput : []).filter(kind => kind !== 'text' && kind !== 'image')
+      const EXTRA_INPUT_ICONS = { audio: AudioIcon, video: VideoIcon, pdf: DocumentIcon, document: DocumentIcon }
+      const extraInputTitle = kind => kind === 'audio' ? t('capAudio') : kind === 'video' ? t('capVideo') : t('capDocument')
       const [probe, setProbe] = useState({ status: 'idle' })
       useEffect(() => { setProbe({ status: 'idle' }) }, [model.id])
       const runProbe = async () => {
@@ -2503,7 +2511,10 @@ window.__ModuleLoader__.load({
             h('input', { className: 'mm-input', value: model.maxTokens, disabled: !canEdit, inputMode: 'numeric', placeholder: '32768', 'aria-label': t('maxTokens'), onChange: event => onPatch({ maxTokens: event.target.value }) }),
           ),
         ),
-        h(Field, { label: t('inputTypes') },
+        h(Field, { label: t('inputTypes'), hint: extraInputs.length === 0 ? undefined : t('inputTypesCatalogHint') },
+          extraInputs.length === 0 ? null : h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+            extraInputs.map(kind => h(Tag, { key: kind, title: extraInputTitle(kind) }, h(EXTRA_INPUT_ICONS[kind] ?? DocumentIcon, { size: 12 }))),
+          ),
           h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
             [['text', TextTypeIcon], ['image', ImageTypeIcon]].map(([kind, Icon]) => h('button', {
               key: kind,
@@ -2617,7 +2628,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The right-to-left drawer around one model's editor. */
-    function ModelSettingsDrawer({ model, provider, api, canEdit, saving, saveError, t, onPatch, onRemove, onProbe, onClose }) {
+    function ModelSettingsDrawer({ model, provider, api, canEdit, saving, saveError, t, onPatch, onRemove, onProbe, onClose, capabilities }) {
       return h(Drawer, {
         title: model.name || model.id || t('newModel'),
         subtitle: sameText(model.name, model.id) ? undefined : (model.id || t('manualAdd')),
@@ -2633,7 +2644,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'mm-button primary', onClick: onClose }, t('done')),
         ),
       }, h(ModelEditor, {
-        model, provider, api, levels: allowedLevels(api), canEdit, t, onPatch, onProbe,
+        model, provider, api, levels: allowedLevels(api), canEdit, t, onPatch, onProbe, capabilities,
       }))
     }
 
