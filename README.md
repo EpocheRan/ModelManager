@@ -45,6 +45,13 @@ levels in one place instead of spreading them across the Models cards and
   provider in the browser, reveals/copies/edits/deletes them, tests one against
   the endpoint, and writes the enabled key into the credential store. Opening it
   imports the currently stored credential so the saved key appears there too.
+- **Proxy** at the bottom of the connection card routes this provider's model
+  requests through an HTTP or SOCKS5 proxy: a switch, protocol/host/port fields,
+  and a connectivity test whose dot turns green on success. Rules live in
+  `$DSH_HOME/storages/model-manager/proxy.json`; the first run inherits them from
+  the retired **Model proxy** plugin. The Host installs an undici dispatcher and
+  scopes each `llm/stream` to its provider, so provider discovery follows the
+  same route through a host match.
 - **Default effort** (`reasoning`) is edited on the provider card for pi-ai
   routes; the model selector then starts on that level.
 - Model rows show **models.dev** capability badges — input modalities
